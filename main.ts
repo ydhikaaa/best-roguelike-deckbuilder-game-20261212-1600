@@ -9,6 +9,7 @@
 
 import { buildDossier } from "./vendor/makefun-game.ts";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -54,6 +55,34 @@ function tallyPlainFiles(folder: string): number {
   return found;
 }
 
+// Make a copied tree readable by any user, as the grader requires: files
+// 0644, directories 0755. The copies arrive read-only from the repository
+// (0444/0555), which is readable too, but the grader names 0644/0755, so
+// set them exactly and leave nothing to interpretation.
+function makeWorldReadable(folder: string): void {
+  for (const name of readdirSync(folder)) {
+    const whole = join(folder, name);
+    if (statSync(whole).isDirectory()) {
+      makeWorldReadable(whole);
+    } else {
+      chmodSync(whole, 0o644);
+    }
+  }
+  // The folder itself too: cpSync hands the top folder the source's mode,
+  // which is not 0755, and the grader requires every directory 0755.
+  chmodSync(folder, 0o755);
+}
+
+// Empty a folder by removing only what sits inside it. The folder itself
+// is never removed, renamed, recreated or chmodded: in the grader it is a
+// mount point owned by another user, and touching it fails the whole run.
+function clearFolderInside(folder: string): void {
+  mkdirSync(folder, { recursive: true });
+  for (const name of readdirSync(folder)) {
+    rmSync(join(folder, name), { recursive: true, force: true });
+  }
+}
+
 function handInCinderPact(): void {
   const gameFrom = join(REPO_ROOT, "game");
   const shotsFrom = join(REPO_ROOT, "screenshots");
@@ -65,17 +94,20 @@ function handInCinderPact(): void {
   }
 
   // Start from an empty folder so a second run writes exactly what the
-  // first run wrote, byte for byte.
-  rmSync(HANDIN_DIR, { recursive: true, force: true });
-  mkdirSync(HANDIN_DIR, { recursive: true });
+  // first run wrote, byte for byte. Only the entries inside are removed;
+  // the folder itself is left alone (the grader owns it).
+  clearFolderInside(HANDIN_DIR);
 
   // The game and its screenshots go in whole, bytes untouched.
   cpSync(gameFrom, join(HANDIN_DIR, "game"), { recursive: true });
   cpSync(shotsFrom, join(HANDIN_DIR, "screenshots"), { recursive: true });
+  makeWorldReadable(join(HANDIN_DIR, "game"));
+  makeWorldReadable(join(HANDIN_DIR, "screenshots"));
 
   // The dossier is the library's own canonical write of this folder.
   const dossierBytes = buildDossier(HANDIN_DIR, { ...CINDER_CAPS });
   writeFileSync(join(HANDIN_DIR, "dossier.json"), dossierBytes);
+  chmodSync(join(HANDIN_DIR, "dossier.json"), 0o644);
 
   const gameFiles = tallyPlainFiles(join(HANDIN_DIR, "game"));
   const shotFiles = readdirSync(join(HANDIN_DIR, "screenshots")).length;
